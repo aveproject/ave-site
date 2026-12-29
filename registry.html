@@ -204,6 +204,7 @@ and detection layer; click any row for full detail, AIVSS scoring, and provenanc
   </div>
 </footer>
 <script src="records.js"></script>
+<script src="registry-render.js"></script>
 <script>
 const RECORDS = window.RECORDS;
 
@@ -242,8 +243,10 @@ RECORDS.forEach(r => {
 let sortKey = 'ave_id', sortDir = 1;
 let currentPage = 1;
 const PAGE_SIZE = 50;
-const sevColor = {CRITICAL:'#a81f15',HIGH:'#b1490a',MEDIUM:'#8a6608',LOW:'#3f6e48'};
 const sevRank  = {CRITICAL:4,HIGH:3,MEDIUM:2,LOW:1};
+// Every record value that reaches the page as HTML is built in registry-render.js
+// (AveRender), which escapes it. Write no HTML from a record here.
+const L = AveRender.list;
 
 const $ = s => document.querySelector(s);
 const rowsEl = $('#rows'), noResult = $('#noresult');
@@ -265,10 +268,10 @@ function matches(r){
   if(q){
     const hay = [r.ave_id,r.title,r.attack_class,r.description,r.behavioral_fingerprint,
       r.detection_layer, r.detection_stage, r.evidence_kind_default,
-      r.indicators_of_compromise.join(' '), r.owasp_mcp.join(' '), (r.owasp||[]).join(' '),
-      (r.mitre_atlas||[]).join(' '), (r.mitre_atlas&&r.mitre_atlas.length?'mitre atlas':''),
-      (r.owasp_mcp&&r.owasp_mcp.length?'owasp mcp':''), (r.derivable_into||[]).join(' '),
-      r.references.map(x=>x.text).join(' ')
+      L(r.indicators_of_compromise).join(' '), L(r.owasp_mcp).join(' '), L(r.owasp).join(' '),
+      L(r.mitre_atlas).join(' '), (L(r.mitre_atlas).length?'mitre atlas':''),
+      (L(r.owasp_mcp).length?'owasp mcp':''), L(r.derivable_into).join(' '),
+      L(r.references).map(x=>x&&x.text).join(' ')
     ].join(' ').toLowerCase();
     if(!hay.includes(q)) return false;
   }
@@ -278,7 +281,7 @@ function matches(r){
 function sorted(list){
   return list.slice().sort((a,b)=>{
     let av,bv;
-    if(sortKey==='aivss'){ av=a.aivss.aivss_score; bv=b.aivss.aivss_score; }
+    if(sortKey==='aivss'){ av=AveRender.score(a); bv=AveRender.score(b); }
     else if(sortKey==='severity'){ av=sevRank[a.severity]; bv=sevRank[b.severity]; }
     else { av=a[sortKey]; bv=b[sortKey]; }
     if(av<bv) return -1*sortDir; if(av>bv) return 1*sortDir; return 0;
@@ -307,12 +310,7 @@ function render(){
   pageList.forEach(r=>{
     const tr = document.createElement('tr');
     tr.tabIndex = 0;
-    tr.innerHTML = `
-      <td class="id" data-label="AVE ID">${r.ave_id}</td>
-      <td class="title" data-label="Title / attack class"><span class="cellval">${r.title}${statusBadge(r)}<span class="ac">${r.attack_class}</span></span></td>
-      <td data-label="Severity"><span class="sev ${r.severity}">${r.severity}</span></td>
-      <td class="hide-sm" data-label="AIVSS"><div class="aivss"><span class="num">${r.aivss.aivss_score.toFixed(1)}</span><span class="meter"><i style="width:${r.aivss.aivss_score*10}%;background:${sevColor[r.severity]}"></i></span></div></td>
-      <td class="hide-sm" data-label="Layer"><span class="layer"><span class="dot"></span>${r.detection_layer}</span></td>`;
+    tr.innerHTML = AveRender.rowHtml(r);
     tr.addEventListener('click', ()=>openDrawer(r));
     tr.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); openDrawer(r);} });
     rowsEl.appendChild(tr);
@@ -334,106 +332,16 @@ function goToPage(n){
   $('.tablecard').scrollIntoView({ block: 'nearest' });
 }
 
-function chip(list, cls){ return (list&&list.length)? list.map(x=>`<span class="chip ${cls||''}">${x}</span>`).join('') : '<span style="color:var(--ink-3);font-family:var(--mono);font-size:12px;">none</span>'; }
-
-// A record that left 'active' (deprecated, merged, rejected; schema 1.3.0) stays listed,
-// labelled with its status; any status other than active counts as not active.
-function statusBadge(r){ return r.status && r.status!=='active' ? `<span class="status-badge ${r.status}">${r.status}</span>` : ''; }
-function escText(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function linkify(s){ return escText(s).replace(/https:\/\/[^\s<)]+/g, u=>`<a href="${u}" target="_blank" rel="noopener">${u}</a>`); }
-function statusNotice(r){
-  if(!r.status || r.status==='active') return '';
-  const what = r.status==='merged' && r.merged_into
-    ? `merged into <a href="#${r.merged_into}">${r.merged_into}</a>; use that record instead`
-    : r.status==='rejected' ? `rejected: ${r.rejection_reason?linkify(r.rejection_reason):'not a distinct behavioral class'}`
-    : r.status==='deprecated' ? 'deprecated: superseded by a better understanding of the same class; see the record history for why'
-    : `${escText(r.status)}`;
-  return `<div class="callout gold"><p style="margin:0">This record is ${what}. It stays listed and keeps its id; treat it as not active.</p></div>`;
-}
 function openDrawer(r){
   $('#d-id').textContent = r.ave_id + '  ·  ' + r.status + '  ·  schema ' + r.schema_version;
   $('#d-title').textContent = r.title;
-  const sevEl = $('#d-sev'); sevEl.textContent = r.severity; sevEl.className = 'sev '+r.severity;
+  const sevEl = $('#d-sev'); sevEl.textContent = r.severity; sevEl.className = 'sev ' + AveRender.sevClass(r.severity);
   $('#d-ac').textContent = r.attack_class;
-  const a = r.aivss;
-  const provHtml = r.references.map(ref=>`<li><span class="tag">${ref.tag}</span><span>${ref.text}${ref.url?` — <a href="${ref.url}" target="_blank" rel="noopener">source</a>`:''}</span></li>`).join('');
-  const chain = r.derivable_into && r.derivable_into.length
-    ? `<div class="chain">${r.derivable_into.map(c=>`<span class="link">${c}</span>`).join('<span class="arr">→</span>')}</div>`
-    : '<p style="color:var(--ink-3);font-family:var(--mono);font-size:13px;">Does not chain into a known toxic flow.</p>';
-  $('#d-body').innerHTML = statusNotice(r) + `
-    <div class="prov">
-      <h3>Provenance: where this record comes from</h3>
-      <ul>${provHtml}</ul>
-    </div>
-
-    <div class="block"><h3>Behavioral fingerprint</h3>
-      <div class="fingerprint">${r.behavioral_fingerprint}</div>
-    </div>
-
-    <div class="block"><h3>Description</h3><p>${r.description}</p></div>
-
-    <div class="block">
-      <div class="grid2">
-        <div class="panel">
-          <h4>AIVSS v0.8</h4>
-          <div class="aivss-big"><span class="score" style="color:${sevColor[r.severity]}">${a.aivss_score.toFixed(1)}</span><span class="of">/ 10</span></div>
-          <div class="matrix">
-            <span class="k">cvss_base</span><span class="v">${a.cvss_base}</span>
-            <span class="k">aars</span><span class="v">${a.aars}</span>
-            <span class="k">thm</span><span class="v">${a.thm}</span>
-            <span class="k">mitigation_factor</span><span class="v">${a.mitigation_factor}</span>
-          </div>
-        </div>
-        <div class="panel">
-          <h4>Framework mappings</h4>
-          <div style="margin-bottom:10px"><div style="font-family:var(--mono);font-size:10.5px;color:var(--ink-3);margin-bottom:6px">OWASP MCP TOP 10</div><div class="chips">${chip(r.owasp_mcp,'mcp')}</div></div>
-          <div style="margin-bottom:10px"><div style="font-family:var(--mono);font-size:10.5px;color:var(--ink-3);margin-bottom:6px">MITRE ATLAS</div><div class="chips">${chip(r.mitre_atlas,'atlas')}</div></div>
-          <div><div style="font-family:var(--mono);font-size:10.5px;color:var(--ink-3);margin-bottom:6px">OWASP AGENTIC SECURITY INITIATIVE TOP 10</div><div class="chips">${chip(r.owasp_asi)}</div></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="block"><h3>Capability chain: derivable into</h3>${chain}</div>
-
-    <div class="block"><h3>Indicators of compromise</h3>
-      <ul class="ioc">${r.indicators_of_compromise.map(i=>`<li>${i}</li>`).join('')}</ul>
-    </div>
-
-    <div class="block"><h3>Remediation</h3><p>${r.remediation}</p></div>
-
-    <div class="block"><h3>Record details</h3>
-      <div class="panel"><div class="evgrid">
-        <span class="k">status</span><span class="v">${r.status}</span>
-        <span class="k">schema_version</span><span class="v">${r.schema_version}</span>
-        <span class="k">component_type</span><span class="v">${r.component_type||'&mdash;'}</span>
-        <span class="k">detection_layer</span><span class="v">${r.detection_layer||'&mdash;'}</span>
-        <span class="k">detection_stage</span><span class="v">${r.detection_stage||'&mdash;'}</span>
-        <span class="k">confidence_baseline</span><span class="v">${r.confidence_baseline||'&mdash;'}</span>
-        <span class="k">published</span><span class="v">${r.published?r.published.split('T')[0]:'&mdash;'}</span>
-        <span class="k">last_updated</span><span class="v">${r.last_updated?r.last_updated.split('T')[0]:'not recorded'}</span>
-        ${r.merged_into?`<span class="k">merged_into</span><span class="v"><a href="#${r.merged_into}">${r.merged_into}</a></span>`:''}
-        ${r.rejection_reason?`<span class="k">rejection_reason</span><span class="v">${linkify(r.rejection_reason)}</span>`:''}
-        <span class="k">researcher</span><span class="v">${r.researcher||'&mdash;'}</span>
-      </div></div>
-    </div>
-    ${(r.affected_platforms&&r.affected_platforms.length)?`<div class="block"><h3>Affected platforms &amp; registries</h3><div class="chips">${[...(r.affected_platforms||[]),...(r.affected_registries||[])].map(p=>'<span class="chip">'+p+'</span>').join('')}</div></div>`:''}
-
-    <div class="cite">
-      <div class="chead">
-        <h4>Reference this record</h4>
-        <button class="copy" id="citebtn">Copy</button>
-      </div>
-      <div class="ref" id="citeref">${r.ave_id}: ${r.title}. Agentic Vulnerability Enumeration (AVE). <span class="pl">https://github.com/aveproject/ave/blob/main/records/${r.ave_id}.json</span></div>
-      <div class="ref-sub">Browse this record: <a href="registry.html#${r.ave_id}">aveproject.org/registry.html#${r.ave_id}</a></div>
-      <div class="chead" style="margin-top:10px;margin-bottom:0;">
-        <span class="ref" style="margin:0;">Fetch via API: <span class="pl">curl https://api.aveproject.org/records/${r.ave_id}</span></span>
-        <button class="copy" id="apicitebtn">Copy</button>
-      </div>
-    </div>`;
+  $('#d-body').innerHTML = AveRender.drawerHtml(r);
   // cite: copy canonical reference; also set a per-record permalink hash
-  const citeText = `${r.ave_id}: ${r.title}. Agentic Vulnerability Enumeration (AVE). https://github.com/aveproject/ave/blob/main/records/${r.ave_id}.json`;
-  const apiText = `curl https://api.aveproject.org/records/${r.ave_id}`;
-  history.replaceState(null,'',`#${r.ave_id}`);
+  const citeText = AveRender.citeText(r);
+  const apiText = AveRender.apiText(r);
+  history.replaceState(null,'','#' + encodeURIComponent(r.ave_id));
   const cb = document.getElementById('citebtn');
   if(cb){ cb.addEventListener('click', ()=>{
     navigator.clipboard.writeText(citeText).then(()=>{ cb.textContent='Copied'; cb.classList.add('done'); setTimeout(()=>{cb.textContent='Copy'; cb.classList.remove('done');},1600); }).catch(()=>{});
